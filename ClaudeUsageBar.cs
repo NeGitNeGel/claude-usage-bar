@@ -20,7 +20,22 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Bar")]
 [assembly: AssemblyProduct("Claude Usage Bar")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+
+static class Os
+{
+    public static readonly int Build = ReadBuild();
+    // Windows 10 (and Server 2022) has the classic taskbar; Windows 11 starts at build 22000.
+    public static readonly bool Classic = Build < 22000;
+    public const int MinBuild = 17763; // Windows 10 1809
+
+    static int ReadBuild()
+    {
+        int b;
+        int.TryParse(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", "0") as string, out b);
+        return b;
+    }
+}
 
 static class Lang
 {
@@ -217,6 +232,8 @@ class Bar : Form
     readonly ToolTip tip = new ToolTip();
     readonly object gate = new object();
     Rectangle start, lastTask, widgets; // written by background threads (gate)
+    int taskEnd = int.MaxValue;         // right end of the free area on the classic taskbar (gate)
+    bool warnedVertical;
     Usage usage; string error;      // written by background threads (gate)
     DateTime nextFetch = DateTime.MinValue;
     volatile bool fetching;
@@ -315,7 +332,7 @@ class Bar : Form
             Save(); Tick();
         });
         auto.Enabled = (centered ? centerX : leftX) != null;
-        menu.Items.Add(centered ? Lang.T("Görev çubuğunu sola yasla", "Align taskbar left") : Lang.T("Görev çubuğunu ortala", "Center taskbar"), null,
+        if (!Os.Classic) menu.Items.Add(centered ? Lang.T("Görev çubuğunu sola yasla", "Align taskbar left") : Lang.T("Görev çubuğunu ortala", "Center taskbar"), null,
             delegate { Registry.SetValue(Adv, "TaskbarAl", centered ? 0 : 1, RegistryValueKind.DWord); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Lang.T("Kapat", "Exit"), null, delegate { Application.Exit(); });
@@ -359,7 +376,7 @@ class Bar : Form
         return Math.Abs(xa - want.Value) <= Math.Abs(xb - want.Value) ? xa : xb;
     }
 
-    static bool Centered() { return (Registry.GetValue(Adv, "TaskbarAl", 1) as int? ?? 1) != 0; }
+    static bool Centered() { return !Os.Classic && (Registry.GetValue(Adv, "TaskbarAl", 1) as int? ?? 1) != 0; }
 
     void TrackTaskbar()
     {
@@ -376,6 +393,14 @@ class Bar : Form
         {
             try
             {
+                if (Os.Classic)
+                {
+                    Rectangle cs, cl;
+                    int end;
+                    if (!ScanClassic(tray, out cs, out cl, out end)) return false;
+                    Publish(cs, cl, Rectangle.Empty, end);
+                    return true;
+                }
                 if (root == null) root = AutomationElement.FromHandle(tray);
                 AutomationElementCollection all;
                 using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, either);
@@ -388,13 +413,7 @@ class Bar : Form
                     else if (r.Right > last.Right) last = r;
                 }
                 if (s.Width == 0) return false;
-                bool changed;
-                lock (gate)
-                {
-                    changed = s != start || last != lastTask || wd != widgets;
-                    start = s; lastTask = last; widgets = wd;
-                }
-                if (changed) BeginInvoke((Action)Tick);
+                Publish(s, last, wd, int.MaxValue);
                 return true;
             }
             catch (Exception) { root = null; return false; } // elements vanish briefly while the taskbar redraws
@@ -412,17 +431,59 @@ class Bar : Form
             if (signaled) { Thread.Sleep(700); ok = scan(); } // position after the slide animation
         }
     }
+    void Publish(Rectangle s, Rectangle last, Rectangle wd, int end)
+    {
+        bool changed;
+        lock (gate)
+        {
+            changed = s != start || last != lastTask || wd != widgets || end != taskEnd;
+            start = s; lastTask = last; widgets = wd; taskEnd = end;
+        }
+        if (changed) BeginInvoke((Action)Tick);
+    }
+
+    // Windows 10: Start is a window of its own; the app buttons are children of the task list window,
+    // which spans the whole free area up to the toolbars and the notification area.
+    internal static bool ScanClassic(IntPtr tray, out Rectangle start, out Rectangle last, out int end)
+    {
+        start = last = Rectangle.Empty;
+        end = int.MaxValue;
+        Native.RECT s, l;
+        var startWindow = Native.FindWindowEx(tray, IntPtr.Zero, "Start", null);
+        var rebar = Native.FindWindowEx(tray, IntPtr.Zero, "ReBarWindow32", null);
+        var switcher = Native.FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
+        var list = Native.FindWindowEx(switcher, IntPtr.Zero, "MSTaskListWClass", null);
+        if (startWindow == IntPtr.Zero || list == IntPtr.Zero) return false;
+        if (!Native.GetWindowRect(startWindow, out s) || !Native.GetWindowRect(list, out l)) return false;
+        start = Rectangle.FromLTRB(s.L, s.T, s.R, s.B);
+        // With no buttons the free area begins at the list, after the search box and task view.
+        last = new Rectangle(l.L - 1, l.T, 1, l.B - l.T);
+        end = l.R;
+        var buttons = AutomationElement.FromHandle(list).FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+        foreach (AutomationElement e in buttons)
+        {
+            var r = R(e.Current.BoundingRectangle);
+            if (r.Width > 0 && r.Right <= l.R && r.Right > last.Right) last = r;
+        }
+        return true;
+    }
+
     // The taskbar may have been replaced by another program; say so instead of staying invisible.
     void WarnTaskbar()
+    {
+        Warn(Lang.T("Görev çubuğu okunamadı. Görev çubuğunu değiştiren programlar desteklenmiyor.",
+            "The taskbar could not be read. Programs that replace the taskbar are not supported."));
+    }
+
+    static void Warn(string message)
     {
         var icon = new NotifyIcon();
         icon.Icon = SystemIcons.Warning;
         icon.Text = "Claude Usage Bar";
         icon.Visible = true;
         icon.BalloonTipClosed += delegate { icon.Dispose(); };
-        icon.ShowBalloonTip(10000, "Claude Usage Bar", Lang.T(
-            "Windows 11 görev çubuğu bulunamadı. Görev çubuğunu değiştiren programlar desteklenmiyor.",
-            "The Windows 11 taskbar was not found. Programs that replace the taskbar are not supported."), ToolTipIcon.Warning);
+        icon.ShowBalloonTip(10000, "Claude Usage Bar", message, ToolTipIcon.Warning);
     }
 
     static Rectangle R(System.Windows.Rect r)
@@ -461,15 +522,16 @@ class Bar : Form
             return;
         }
 
-        Usage u; string err; Rectangle st, lt, wd;
-        lock (gate) { u = usage; err = error; st = start; lt = lastTask; wd = widgets; }
+        Usage u; string err; Rectangle st, lt, wd; int end;
+        lock (gate) { u = usage; err = error; st = start; lt = lastTask; wd = widgets; end = taskEnd; }
         var now = DateTime.Now;
         bool passed = u != null && ((u.Session.Reset ?? now) < now || (u.Week.Reset ?? now) < now) && (now - u.At).TotalMinutes > 1;
         if (now >= nextFetch || passed) Fetch();
         if (st.Width == 0) return;
 
         Native.RECT tr; Native.GetWindowRect(tray, out tr);
-        float s = Native.GetDpiForWindow(tray) / 96f;
+        // Windows 10 bars are 40 px high, or 30 px with small icons: shrink to fit.
+        float s = Math.Min(Native.GetDpiForWindow(tray) / 96f, (tr.B - tr.T) / 40f);
         int w = (int)Math.Round(Painter.W * s), h = (int)Math.Round(Painter.H * s), gap = (int)(4 * s);
         Native.RECT nr;
         int trayLeft = Native.GetWindowRect(Native.FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null), out nr) ? nr.L : tr.R;
@@ -477,10 +539,12 @@ class Bar : Form
         if (wasCentered != centered) { wasCentered = centered; rescan.Set(); }
         float? saved = centered ? centerX : leftX;
         int x = dragging ? Math.Max(tr.L, Math.Min(tr.R - w, dragX))
-            : Place(saved == null ? (int?)null : (int)Math.Round(saved.Value * s), centered, st, lt, wd, tr, trayLeft, w, gap);
+            : Place(saved == null ? (int?)null : (int)Math.Round(saved.Value * s), centered, st, lt, wd, tr, Math.Min(trayLeft, end), w, gap);
         int y = tr.T + (tr.B - tr.T - h) / 2;
         var screen = Screen.FromHandle(tray).Bounds;
-        bool hide = y + h / 2 >= screen.Bottom || Fullscreen(screen);
+        bool vertical = tr.B - tr.T > tr.R - tr.L;
+        if (vertical && !warnedVertical) { warnedVertical = true; Warn(Lang.T("Dikey görev çubuğu desteklenmiyor. Görev çubuğunu alta veya üste taşı.", "A vertical taskbar is not supported. Move the taskbar to the bottom or top.")); }
+        bool hide = vertical || y + h / 2 >= screen.Bottom || Fullscreen(screen);
 
         bool stale = u != null && (now - u.At).TotalMinutes > 20;
         bool light = (Registry.GetValue(Theme, "SystemUsesLightTheme", 0) as int? ?? 0) != 0;
@@ -586,11 +650,9 @@ static class Program
         bool mine;
         mutex = new Mutex(true, "ClaudeUsageBar", out mine);
         if (!mine) return;
-        int build;
-        int.TryParse(Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", "0") as string, out build);
-        if (build < 22000)
+        if (Os.Build < Os.MinBuild)
         {
-            MessageBox.Show(Lang.T("Bu program Windows 11 gerektirir.", "This program requires Windows 11."), "Claude Usage Bar");
+            MessageBox.Show(Lang.T("Bu program Windows 10 (1809) veya Windows 11 gerektirir.", "This program requires Windows 10 (1809) or Windows 11."), "Claude Usage Bar");
             return;
         }
         Application.EnableVisualStyles();
@@ -668,6 +730,13 @@ static class Tests
         Check("center: either side", Bar.Place(1300, true, cStart, cLast, none, bar, 1590, 252, 5), 1300);
         Check("center: avoids widgets", Bar.Place(0, true, cStart, cLast, new Rectangle(0, 1020, 150, 60), bar, 1590, 252, 5), 155);
         Check("left: avoids widgets", Bar.Place(1500, false, start, last, new Rectangle(1440, 1020, 150, 60), bar, 1590, 252, 5), 1183);
+
+        // Windows 10: the free area ends where the task list ends.
+        Rectangle wStart = new Rectangle(0, 1040, 48, 40), wLast = new Rectangle(400, 1040, 48, 40);
+        var wBar = new Native.RECT { L = 0, T = 1040, R = 1920, B = 1080 };
+        Check("classic: after the icons", Bar.Place(null, false, wStart, wLast, none, wBar, 1700, 206, 4), 452);
+        Check("classic: stops at the toolbars", Bar.Place(1600, false, wStart, wLast, none, wBar, 1500, 206, 4), 1290);
+        Check("classic: full taskbar stays left of the clock", Bar.Place(null, false, wStart, new Rectangle(1600, 1040, 48, 40), none, wBar, 1700, 206, 4), 1490);
 
         Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
         return failed;

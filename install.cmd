@@ -1,6 +1,8 @@
 @echo off
 rem Installs for the current user only. No administrator rights needed.
 setlocal
+for /f "tokens=3" %%b in ('reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentBuildNumber') do set "BUILD=%%b"
+if %BUILD% LSS 17763 echo Windows 10 ^(1809^) or Windows 11 is required.& goto :fail
 set "APP=%LOCALAPPDATA%\Programs\ClaudeUsageBar"
 if exist "%~dp0ClaudeUsageBar.cs" call "%~dp0build.cmd" || goto :fail
 if not exist "%~dp0ClaudeUsageBar.exe" echo ClaudeUsageBar.exe not found. Extract the whole zip first.& goto :fail
