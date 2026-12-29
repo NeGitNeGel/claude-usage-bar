@@ -42,7 +42,10 @@ $shot.Save("$PWD\taskbar.png")
 
 $visible = [U]::IsWindowVisible($bar)
 $g = Rect $bar; $s = Rect $startButton; $t = Rect $tray; $l = Rect $list
-$buttons = [Windows.Automation.AutomationElement]::FromHandle($list).FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+Add-Type -AssemblyName UIAutomationClientsideProviders
+$items = [Windows.Automation.AutomationElement]::FromHandle($list).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+$buttons = @($items | Where-Object { $r = $_.Current.BoundingRectangle; $r.Width -gt 0 -and $r.Width -lt 200 })
+$items | ForEach-Object { Write-Host "  item $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" }
 $lastRight = ($buttons | ForEach-Object { $_.Current.BoundingRectangle.Right } | Measure-Object -Maximum).Maximum
 Write-Host "buttons=$($buttons.Count) lastRight=$lastRight"
 Stop-Process $app.Id, $fake.Id
