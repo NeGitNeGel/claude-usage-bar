@@ -149,7 +149,7 @@ static class Fetcher
 
 static class Painter
 {
-    public const int W = 206, H = 48;
+    public const int W = 206, CompactW = 122, H = 48; // compact: for a nearly full taskbar
 
     static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
@@ -160,9 +160,9 @@ static class Painter
         return C(light ? 0x0F7B0F : 0x6CCB5F);
     }
 
-    public static Bitmap Draw(Usage u, bool failed, bool stale, bool light, bool showUsed, bool hover, float s)
+    public static Bitmap Draw(Usage u, bool failed, bool stale, bool light, bool showUsed, bool hover, float s, bool compact = false)
     {
-        var b = new Bitmap((int)Math.Round(W * s), (int)Math.Round(H * s), PixelFormat.Format32bppPArgb);
+        var b = new Bitmap((int)Math.Round((compact ? CompactW : W) * s), (int)Math.Round(H * s), PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(b))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -171,13 +171,13 @@ static class Painter
             if (hover)
                 using (var p = Round(0, 4 * s, b.Width - 1, b.Height - 8 * s, 4 * s))
                 using (var br = new SolidBrush(Color.FromArgb(light ? 120 : 22, 255, 255, 255))) g.FillPath(br, p);
-            Row(g, Lang.T("5 saat limiti", "5-hour limit"), u == null ? -1 : u.Session.Used, 7.5f, failed, stale, light, showUsed, s);
-            Row(g, Lang.T("Haftalık limit", "Weekly limit"), u == null ? -1 : u.Week.Used, 24.5f, failed, stale, light, showUsed, s);
+            Row(g, compact ? Lang.T("5 sa", "5h") : Lang.T("5 saat limiti", "5-hour limit"), u == null ? -1 : u.Session.Used, 7.5f, failed, stale, light, showUsed, s, compact);
+            Row(g, compact ? Lang.T("Hafta", "Week") : Lang.T("Haftalık limit", "Weekly limit"), u == null ? -1 : u.Week.Used, 24.5f, failed, stale, light, showUsed, s, compact);
         }
         return b;
     }
 
-    static void Row(Graphics g, string label, int used, float y, bool failed, bool stale, bool light, bool showUsed, float s)
+    static void Row(Graphics g, string label, int used, float y, bool failed, bool stale, bool light, bool showUsed, float s, bool compact)
     {
         Color fg = light ? C(0x1B1B1B) : Color.White;
         int remaining = used < 0 ? 0 : 100 - used;
@@ -189,10 +189,10 @@ static class Painter
             fmt.LineAlignment = StringAlignment.Center;
             fmt.FormatFlags |= StringFormatFlags.NoWrap;
             float h = 16 * s, top = y * s;
-            g.DrawString(label, font, text, new RectangleF(8 * s, top, 76 * s, h), fmt);
+            g.DrawString(label, font, text, new RectangleF(8 * s, top, (compact ? 36 : 76) * s, h), fmt);
 
             // Quota bar: fills from the left towards the limit mark.
-            float bx = 84 * s, bw = 48 * s, bh = 6 * s, by = top + (h - bh) / 2;
+            float bx = (compact ? 46 : 84) * s, bw = (compact ? 30 : 48) * s, bh = 6 * s, by = top + (h - bh) / 2;
             using (var br = new SolidBrush(Color.FromArgb(light ? 45 : 60, fg)))
             using (var p = Round(bx, by, bw, bh, bh / 2)) g.FillPath(br, p);
             if (used >= 0 && shown > 0)
@@ -203,8 +203,8 @@ static class Painter
             }
             using (var br = new SolidBrush(Color.FromArgb(light ? 190 : 210, fg)))
                 g.FillRectangle(br, bx + bw + 2 * s, top + 2.5f * s, 1.5f * s, h - 5 * s);
-            string t = used < 0 ? (failed ? Lang.T("veri yok", "no data") : "…") : Lang.Pct(shown) + (showUsed ? Lang.T(" dolu", " used") : Lang.T(" kaldı", " left"));
-            g.DrawString(t, font, text, new RectangleF(142 * s, top, 64 * s, h), fmt);
+            string t = used < 0 ? (failed ? (compact ? "–" : Lang.T("veri yok", "no data")) : "…") : Lang.Pct(shown) + (compact ? "" : showUsed ? Lang.T(" dolu", " used") : Lang.T(" kaldı", " left"));
+            g.DrawString(t, font, text, new RectangleF((compact ? 86 : 142) * s, top, (compact ? 36 : 64) * s, h), fmt);
         }
     }
 
@@ -361,6 +361,13 @@ class Bar : Form
     }
 
     // Finds the free spot closest to the wanted one, never covering the icons, the widgets button or the clock area.
+    internal static bool Fits(Rectangle st, Rectangle lt, Rectangle wd, Native.RECT bar, int trayLeft, int w, int gap)
+    {
+        int x = Place(null, false, st, lt, wd, bar, trayLeft, w, gap);
+        int right = Math.Max(lt.Right, st.Right);
+        return x >= right || x + w <= st.Left;
+    }
+
     internal static int Place(int? want, bool centered, Rectangle st, Rectangle lt, Rectangle wd, Native.RECT bar, int trayLeft, int w, int gap)
     {
         int right = Math.Max(lt.Right, st.Right), from = bar.L, to = trayLeft;
@@ -535,6 +542,8 @@ class Bar : Form
         int w = (int)Math.Round(Painter.W * s), h = (int)Math.Round(Painter.H * s), gap = (int)(4 * s);
         Native.RECT nr;
         int trayLeft = Native.GetWindowRect(Native.FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null), out nr) ? nr.L : tr.R;
+        bool compact = !Fits(st, lt, wd, tr, Math.Min(trayLeft, end), w, gap);
+        if (compact) w = (int)Math.Round(Painter.CompactW * s);
         bool centered = Centered();
         if (wasCentered != centered) { wasCentered = centered; rescan.Set(); }
         float? saved = centered ? centerX : leftX;
@@ -548,14 +557,14 @@ class Bar : Form
 
         bool stale = u != null && (now - u.At).TotalMinutes > 20;
         bool light = (Registry.GetValue(Theme, "SystemUsesLightTheme", 0) as int? ?? 0) != 0;
-        string key = string.Join("|", x, y, s, hide, stale, light, showUsed, hover, err != null, u == null ? "" : u.Session.Used + "/" + u.Week.Used);
+        string key = string.Join("|", x, y, s, compact, hide, stale, light, showUsed, hover, err != null, u == null ? "" : u.Session.Used + "/" + u.Week.Used);
         if (key != drawn)
         {
             drawn = key;
             if (hide) Native.ShowWindow(handle, 0);
             else
             {
-                using (var b = Painter.Draw(u, u != null || err != null, stale, light, showUsed, hover, s)) Native.Update(handle, b, x, y);
+                using (var b = Painter.Draw(u, u != null || err != null, stale, light, showUsed, hover, s, compact)) Native.Update(handle, b, x, y);
                 Native.ShowWindow(handle, 8);
             }
         }
@@ -737,6 +746,10 @@ static class Tests
         Check("classic: after the icons", Bar.Place(null, false, wStart, wLast, none, wBar, 1700, 206, 4), 452);
         Check("classic: stops at the toolbars", Bar.Place(1600, false, wStart, wLast, none, wBar, 1500, 206, 4), 1290);
         Check("classic: full taskbar stays left of the clock", Bar.Place(null, false, wStart, new Rectangle(1600, 1040, 48, 40), none, wBar, 1700, 206, 4), 1490);
+
+        Check("narrow taskbar: full gauge does not fit", Bar.Fits(wStart, new Rectangle(615, 1040, 48, 40), none, wBar, 835, 206, 4), false);
+        Check("narrow taskbar: compact gauge fits", Bar.Fits(wStart, new Rectangle(615, 1040, 48, 40), none, wBar, 835, 122, 4), true);
+        Check("wide taskbar: full gauge fits", Bar.Fits(wStart, wLast, none, wBar, 1700, 206, 4), true);
 
         Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
         return failed;

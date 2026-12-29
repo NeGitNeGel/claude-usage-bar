@@ -1,6 +1,6 @@
 # End-to-end check on the classic (Windows 10 style) taskbar of Windows Server 2022.
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class U {
@@ -41,9 +41,14 @@ $shot = New-Object System.Drawing.Bitmap $screen.Width, 120
 $shot.Save("$PWD\taskbar.png")
 
 $visible = [U]::IsWindowVisible($bar)
+$g = Rect $bar; $s = Rect $startButton; $t = Rect $tray; $l = Rect $list
+$buttons = [Windows.Automation.AutomationElement]::FromHandle($list).FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+$lastRight = ($buttons | ForEach-Object { $_.Current.BoundingRectangle.Right } | Measure-Object -Maximum).Maximum
+Write-Host "buttons=$($buttons.Count) lastRight=$lastRight"
 Stop-Process $app.Id, $fake.Id
 if (-not $visible) { throw 'gauge is not visible' }
-$g = Rect $bar; $s = Rect $startButton; $t = Rect $tray; $l = Rect $list
+if ($buttons.Count -eq 0) { throw 'no task buttons found' }
+if ($g.L -lt $lastRight) { throw 'gauge covers a task button' }
 if ($g.L -lt $s.Rt) { throw 'gauge covers the Start button' }
 if ($g.Rt -gt $l.Rt) { throw 'gauge covers the notification area' }
 if ($g.T -gt $t.T + 4 -or $g.B -lt $t.B - 4) { throw 'gauge is not on the taskbar' }
