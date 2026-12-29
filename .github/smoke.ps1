@@ -42,12 +42,22 @@ $shot.Save("$PWD\taskbar.png")
 
 $visible = [U]::IsWindowVisible($bar)
 $g = Rect $bar; $s = Rect $startButton; $t = Rect $tray; $l = Rect $list
-Add-Type -AssemblyName UIAutomationClientsideProviders
-[Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName())
-$items = [Windows.Automation.AutomationElement]::FromHandle($list).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
-$buttons = @($items | Where-Object { $r = $_.Current.BoundingRectangle; $r.Width -gt 0 -and $r.Width -lt 200 })
-$items | ForEach-Object { Write-Host "  item $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" }
-$lastRight = ($buttons | ForEach-Object { $_.Current.BoundingRectangle.Right } | Measure-Object -Maximum).Maximum
+# PowerShell does not load the providers for the classic toolbar, so a small program reads the buttons.
+@"
+using System; using System.Windows.Automation;
+class B { static void Main(string[] a) {
+  var list = AutomationElement.FromHandle(new IntPtr(long.Parse(a[0])));
+  foreach (AutomationElement e in list.FindAll(TreeScope.Descendants,
+      new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))) {
+    var r = e.Current.BoundingRectangle;
+    if (r.Width > 0) Console.WriteLine((int)r.Right);
+  }
+} }
+"@ | Set-Content buttons.cs
+$fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+& "$fw\csc.exe" /nologo "/lib:$fw\WPF" /r:UIAutomationClient.dll,UIAutomationTypes.dll,WindowsBase.dll /out:buttons.exe buttons.cs
+$buttons = @(& .\buttons.exe ([long]$list) | ForEach-Object { [int]$_ })
+$lastRight = ($buttons | Measure-Object -Maximum).Maximum
 Write-Host "buttons=$($buttons.Count) lastRight=$lastRight"
 Stop-Process $app.Id, $fake.Id
 if (-not $visible) { throw 'gauge is not visible' }
