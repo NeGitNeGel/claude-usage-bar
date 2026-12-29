@@ -1,6 +1,6 @@
 # Claude Usage Bar
 
-Claude aboneliğinin 5 saatlik ve haftalık limiti, doğrudan Windows 11 görev çubuğunda.
+Claude aboneliğinin 5 saatlik ve haftalık limiti, doğrudan Windows 10 veya 11 görev çubuğunda.
 
 ![Göstergenin koyu ve açık görev çubuğundaki tüm renkleri](docs/preview.tr.png)
 
@@ -14,7 +14,7 @@ Resmi değildir. Anthropic ile bağlantısı yoktur ve Anthropic tarafından ona
 
 ## Gerekenler
 
-- Windows 11
+- Windows 11 veya Windows 10 1809 ve üstü
 - Claude masaüstü uygulaması
 - Abonelik hesabıyla giriş yapılmış [Claude Code](https://claude.com/claude-code) (terminalde bir kez `claude` çalıştır)
 
@@ -40,6 +40,8 @@ Kaldırmak için `uninstall.cmd` dosyasını çalıştır.
 - **Sürükle:** görev çubuğunda taşı. Sola yaslı ve ortalı düzenin konumu ayrı hatırlanır.
 - **Sağ tıkla:** kalanı göster, konumu sıfırla veya kapat.
 
+Görev çubuğu neredeyse doluysa dar görünüm kendiliğinden devreye girer. Küçük görev çubuğunda (Windows 10 küçük simgeler) gösterge küçülür.
+
 | Renk | Kullanılan |
 |---|---|
 | Yeşil | %50'nin altı |
@@ -54,6 +56,9 @@ Oturum açılışında gizli bir süreç başlar ve Claude penceresini bekler. P
 ## Bilinen sınırlar
 
 - Yalnızca ana ekranda görünür.
+- Dikey görev çubuğu desteklenmez.
+- Windows 10 desteği, aynı görev çubuğuna sahip Windows Server 2022 üzerinde otomatik denetlenir; gerçek bir Windows 10 bilgisayarda denenmedi. Bir sorun görürsen issue aç.
+- Windows 10'da görev çubuğu ortalanamadığı için bu menü seçeneği gizlenir.
 - Windows'ta görev çubuğuna yerleşmenin resmi bir yolu yok; bir Windows güncellemesi yerleşimi bozabilir.
 - Görev çubuğunu değiştiren programlar desteklenmez.
 - Sayılar `/usage` metninden okunur. Metin değişirse program güncellenene kadar "veri yok" yazar.

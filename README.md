@@ -1,6 +1,6 @@
 # Claude Usage Bar
 
-Your Claude subscription's 5-hour and weekly limits, right on the Windows 11 taskbar.
+Your Claude subscription's 5-hour and weekly limits, right on the Windows 10 or 11 taskbar.
 
 ![The gauge in every color state, on dark and light taskbars](docs/preview.png)
 
@@ -14,7 +14,7 @@ Unofficial. Not affiliated with or endorsed by Anthropic.
 
 ## Requirements
 
-- Windows 11
+- Windows 11, or Windows 10 version 1809 or later
 - The Claude desktop app
 - [Claude Code](https://claude.com/claude-code), signed in with a subscription (run `claude` once in a terminal)
 
@@ -40,6 +40,8 @@ To remove it, run `uninstall.cmd`.
 - **Drag** to move it along the taskbar. Left and centered taskbars each remember their own position.
 - **Right-click** to show remaining instead of used, reset the position, or exit.
 
+When the taskbar is nearly full, a narrower version is shown automatically. On a small taskbar (Windows 10 small icons) the gauge scales down.
+
 | Color | Used |
 |---|---|
 | Green | below 50% |
@@ -54,6 +56,9 @@ A hidden process starts at sign-in and waits for a Claude window. While one is o
 ## Known limits
 
 - Primary display only.
+- Vertical taskbars are not supported.
+- Windows 10 support is checked automatically on Windows Server 2022, which has the same taskbar, but has not been tried on a physical Windows 10 PC. Please open an issue if something looks wrong.
+- On Windows 10 the taskbar cannot be centered, so that menu entry is hidden.
 - Windows has no official way to place things on the taskbar, so a Windows update can break the placement.
 - Programs that replace the taskbar are not supported.
 - The numbers are read from the text of `/usage`. If that text changes, the gauge shows "no data" until it is updated.
