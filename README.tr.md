@@ -16,12 +16,12 @@ Resmi değildir. Anthropic ile bağlantısı yoktur ve Anthropic tarafından ona
 
 - Windows 11 veya Windows 10 1809 ve üstü
 - Claude masaüstü uygulaması
-- Abonelik hesabıyla giriş yapılmış [Claude Code](https://claude.com/claude-code) (terminalde bir kez `claude` çalıştır)
+- Claude aboneliği. Kuruluysa [Claude Code](https://claude.com/claude-code), değilse masaüstü uygulamasının Code sekmesi için indirdiği kopya kullanılır.
 
 ## Kurulum
 
 1. [Releases](https://github.com/NeGitNeGel/claude-usage-bar/releases) sayfasından `ClaudeUsageBar.zip` dosyasını indir ve klasöre çıkar.
-2. `install.cmd` dosyasını çalıştır. Yalnızca senin kullanıcına kurulur, yönetici izni istemez.
+2. `install.cmd` dosyasını çalıştır. Yalnızca senin kullanıcına kurulur, yönetici izni istemez. Claude Code girişi yoksa tarayıcı açılır: bir kez onayla. Bu, masaüstü uygulamasındaki girişten ayrıdır.
 
 Dosyalar imzalı değil. Bu yüzden Windows SmartScreen uyarısı gösterebilir, Akıllı Uygulama Denetimi programı engelleyebilir. Sürümler GitHub Actions ile bu kaynaktan derlenir. İndirdiğin dosyayı doğrulamak için:
 
@@ -35,7 +35,7 @@ Kaldırmak için `uninstall.cmd` dosyasını çalıştır.
 
 ## Kullanım
 
-- **Üzerine gel:** kalan yüzde ve sıfırlanma zamanları.
+- **Giriş yap:** gösterge giriş gerektiğini yazıyorsa tıkla. kalan yüzde ve sıfırlanma zamanları.
 - **Tıkla:** hemen yenile. Kendiliğinden de 5 dakikada bir yenilenir.
 - **Sürükle:** görev çubuğunda taşı. Sola yaslı ve ortalı düzenin konumu ayrı hatırlanır.
 - **Sağ tıkla:** kalanı göster, konumu sıfırla veya kapat.

@@ -11,6 +11,12 @@ if not exist "%APP%" mkdir "%APP%" || goto :fail
 copy /y "%~dp0ClaudeUsageBar.exe" "%APP%\" >nul || goto :fail
 copy /y "%~dp0uninstall.cmd" "%APP%\" >nul || goto :fail
 reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ClaudeUsageBar /t REG_SZ /d "\"%APP%\ClaudeUsageBar.exe\"" /f >nul || goto :fail
+if defined CI goto :start
+echo Checking the Claude sign-in. If a browser opens, approve it.
+start /wait "" "%APP%\ClaudeUsageBar.exe" --login
+if errorlevel 2 echo Claude Code was not found. Open the Code tab in the Claude app once, or install it from https://claude.com/claude-code& goto :start
+if errorlevel 1 echo Sign-in was not completed. Click the gauge later to try again.
+:start
 explorer.exe "%APP%\ClaudeUsageBar.exe"
 echo Installed to %APP%
 echo Open the Claude app to see the gauge.

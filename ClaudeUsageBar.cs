@@ -20,7 +20,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Bar")]
 [assembly: AssemblyProduct("Claude Usage Bar")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Os
 {
@@ -85,8 +85,40 @@ class Usage
 
 static class Fetcher
 {
-    static string FindCli()
+    public static string Override; // --cli, for testing
+
+    // The desktop app downloads its own copy into ...\Claude\claude-code\<version>\...
+    static string FindBundled()
     {
+        var roots = new List<string> { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Claude\claude-code") };
+        string packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+        try
+        {
+            if (Directory.Exists(packages))
+                foreach (var p in Directory.GetDirectories(packages, "Claude_*"))
+                    roots.Add(Path.Combine(p, @"LocalCache\Roaming\Claude\claude-code"));
+            Version best = null;
+            string found = null;
+            foreach (var root in roots)
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (var dir in Directory.GetDirectories(root))
+                {
+                    Version v;
+                    if (!Version.TryParse(Path.GetFileName(dir), out v) || (best != null && v <= best)) continue;
+                    var exes = Directory.GetFiles(dir, "claude.exe", SearchOption.AllDirectories);
+                    if (exes.Length > 0) { best = v; found = exes[0]; }
+                }
+            }
+            return found;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    public static string FindCli()
+    {
+        if (Override != null) return Override;
         var dirs = new List<string> { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin") };
         dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
         dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
@@ -98,12 +130,71 @@ static class Fetcher
                 p = Path.Combine(p, name);
                 if (Path.IsPathRooted(p) && File.Exists(p)) return p;
             }
-        return null;
+        return FindBundled();
+    }
+
+    static ProcessStartInfo Command(string cli, string cliArgs)
+    {
+        var si = cli.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            ? new ProcessStartInfo("cmd.exe", "/d /s /c \"\"" + cli + "\" " + cliArgs + "\"")
+            : new ProcessStartInfo(cli, cliArgs);
+        si.UseShellExecute = false;
+        si.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+        // API keys and custom base URLs would make the CLI skip the subscription, so they are not passed on.
+        var drop = new List<string>();
+        foreach (DictionaryEntry e in si.EnvironmentVariables)
+        {
+            string k = ((string)e.Key).ToUpperInvariant();
+            if (k.StartsWith("ANTHROPIC") || k.StartsWith("CLAUDE")) drop.Add((string)e.Key);
+        }
+        foreach (var k in drop) si.EnvironmentVariables.Remove(k);
+        return si;
+    }
+
+    internal static bool? ParseLoggedIn(string json)
+    {
+        var m = Regex.Match(json ?? "", "\"loggedIn\"\\s*:\\s*(true|false)");
+        return m.Success ? m.Groups[1].Value == "true" : (bool?)null;
+    }
+
+    // Only asks whether someone is signed in; the credentials stay with the CLI. null = unknown.
+    public static bool? LoggedIn(string cli)
+    {
+        try
+        {
+            var si = Command(cli, "auth status");
+            si.CreateNoWindow = true;
+            si.RedirectStandardOutput = true;
+            using (var p = Process.Start(si))
+            {
+                var read = p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(30000)) { p.Kill(); return null; }
+                return read.Wait(5000) ? ParseLoggedIn(read.Result) : null;
+            }
+        }
+        catch (Exception) { return null; }
+    }
+
+    // Opens the browser sign-in in a console window of its own and waits for it to finish.
+    public static void Login(string cli)
+    {
+        try
+        {
+            using (var p = Process.Start(Command(cli, "auth login --claudeai"))) p.WaitForExit();
+        }
+        catch (Exception) { } // the next query reports what is still wrong
     }
 
     public static Usage Run(out string error)
     {
+        bool needsLogin;
+        return Run(out error, out needsLogin);
+    }
+
+    public static Usage Run(out string error, out bool needsLogin)
+    {
         error = null;
+        needsLogin = false;
         try
         {
             string cli = FindCli();
@@ -112,23 +203,10 @@ static class Fetcher
                 error = Lang.T("Claude Code bulunamadı. Kurmak için: https://claude.com/claude-code", "Claude Code not found. Get it at https://claude.com/claude-code");
                 return null;
             }
-            string cliArgs = "-p /usage --output-format json --no-session-persistence --strict-mcp-config --setting-sources project";
-            var si = cli.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
-                ? new ProcessStartInfo("cmd.exe", "/d /s /c \"\"" + cli + "\" " + cliArgs + "\"")
-                : new ProcessStartInfo(cli, cliArgs);
-            si.UseShellExecute = false;
+            var si = Command(cli, "-p /usage --output-format json --no-session-persistence --strict-mcp-config --setting-sources project");
             si.CreateNoWindow = true;
             si.RedirectStandardInput = si.RedirectStandardOutput = true;
             si.StandardOutputEncoding = Encoding.UTF8;
-            si.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
-            // API keys and custom base URLs would make the CLI skip the subscription, so they are not passed on.
-            var drop = new List<string>();
-            foreach (DictionaryEntry e in si.EnvironmentVariables)
-            {
-                string k = ((string)e.Key).ToUpperInvariant();
-                if (k.StartsWith("ANTHROPIC") || k.StartsWith("CLAUDE")) drop.Add((string)e.Key);
-            }
-            foreach (var k in drop) si.EnvironmentVariables.Remove(k);
 
             using (var p = Process.Start(si))
             {
@@ -139,7 +217,13 @@ static class Fetcher
                 var o = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(read.Result);
                 object r;
                 var u = o != null && o.TryGetValue("result", out r) ? Usage.Parse(r as string ?? "") : null;
-                if (u == null) error = Lang.T("Kullanım bilgisi alınamadı. Terminalde claude çalıştırıp abonelik hesabınla giriş yap.", "Could not read usage. Run claude in a terminal and sign in with your subscription.");
+                if (u == null)
+                {
+                    needsLogin = LoggedIn(cli) == false;
+                    error = needsLogin
+                        ? Lang.T("Claude girişi gerekli. Giriş yapmak için göstergeye tıkla.", "Sign-in needed. Click the gauge to sign in.")
+                        : Lang.T("Kullanım bilgisi alınamadı. Claude aboneliğiyle giriş yaptığından emin ol.", "Could not read usage. Make sure you are signed in with a Claude subscription.");
+                }
                 return u;
             }
         }
@@ -160,7 +244,7 @@ static class Painter
         return C(light ? 0x0F7B0F : 0x6CCB5F);
     }
 
-    public static Bitmap Draw(Usage u, bool failed, bool stale, bool light, bool showUsed, bool hover, float s, bool compact = false)
+    public static Bitmap Draw(Usage u, bool failed, bool stale, bool light, bool showUsed, bool hover, float s, bool compact = false, bool signIn = false)
     {
         var b = new Bitmap((int)Math.Round((compact ? CompactW : W) * s), (int)Math.Round(H * s), PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(b))
@@ -171,6 +255,18 @@ static class Painter
             if (hover)
                 using (var p = Round(0, 4 * s, b.Width - 1, b.Height - 8 * s, 4 * s))
                 using (var br = new SolidBrush(Color.FromArgb(light ? 120 : 22, 255, 255, 255))) g.FillPath(br, p);
+            if (signIn)
+            {
+                using (var font = new Font("Segoe UI", 12f * s, FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var text = new SolidBrush(light ? Color.FromArgb(27, 27, 27) : Color.White))
+                using (var fmt = new StringFormat(StringFormat.GenericTypographic))
+                {
+                    fmt.Alignment = fmt.LineAlignment = StringAlignment.Center;
+                    g.DrawString(compact ? Lang.T("Giriş yap", "Sign in") : Lang.T("Claude girişi gerekli", "Claude sign-in needed"), font, text, new RectangleF(0, 7.5f * s, b.Width, 16 * s), fmt);
+                    g.DrawString(compact ? Lang.T("tıkla", "click") : Lang.T("Giriş yapmak için tıkla", "Click to sign in"), font, text, new RectangleF(0, 24.5f * s, b.Width, 16 * s), fmt);
+                }
+                return b;
+            }
             Row(g, compact ? Lang.T("5 sa", "5h") : Lang.T("5 saat limiti", "5-hour limit"), u == null ? -1 : u.Session.Used, 7.5f, failed, stale, light, showUsed, s, compact);
             Row(g, compact ? Lang.T("Hafta", "Week") : Lang.T("Haftalık limit", "Weekly limit"), u == null ? -1 : u.Week.Used, 24.5f, failed, stale, light, showUsed, s, compact);
         }
@@ -234,6 +330,8 @@ class Bar : Form
     Rectangle start, lastTask, widgets; // written by background threads (gate)
     int taskEnd = int.MaxValue;         // right end of the free area on the classic taskbar (gate)
     bool warnedVertical;
+    bool needsLogin;                    // written by background threads (gate)
+    volatile bool signingIn;
     Usage usage; string error;      // written by background threads (gate)
     DateTime nextFetch = DateTime.MinValue;
     volatile bool fetching;
@@ -284,7 +382,7 @@ class Bar : Form
         {
             if (e.Button != MouseButtons.Left || !pressed) return;
             pressed = false;
-            if (!dragging) { Fetch(); return; }
+            if (!dragging) { bool sign; lock (gate) sign = needsLogin; if (sign) SignIn(); else Fetch(); return; }
             dragging = false; tip.Active = true;
             float px = dragX / (Native.GetDpiForWindow(tray) / 96f);
             if (Centered()) centerX = px; else leftX = px;
@@ -318,6 +416,8 @@ class Bar : Form
     void BuildMenu(ContextMenuStrip menu)
     {
         menu.Items.Clear();
+        bool sign; lock (gate) sign = needsLogin;
+        if (sign) menu.Items.Add(Lang.T("Giriş yap", "Sign in"), null, delegate { SignIn(); });
         menu.Items.Add(Lang.T("Şimdi yenile", "Refresh now"), null, delegate { Fetch(); });
         menu.Items.Add(showUsed ? Lang.T("Kalanı göster", "Show remaining") : Lang.T("Kullanılanı göster", "Show used"), null, delegate
         {
@@ -498,6 +598,19 @@ class Bar : Form
         return r.IsEmpty ? Rectangle.Empty : new Rectangle((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height);
     }
 
+    void SignIn()
+    {
+        string cli = Fetcher.FindCli();
+        if (signingIn || cli == null) return;
+        signingIn = true;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            Fetcher.Login(cli);
+            signingIn = false;
+            nextFetch = DateTime.MinValue;
+        });
+    }
+
     void Fetch()
     {
         if (fetching) return;
@@ -506,10 +619,12 @@ class Bar : Form
         ThreadPool.QueueUserWorkItem(delegate
         {
             string err;
-            var u = Fetcher.Run(out err);
+            bool sign;
+            var u = Fetcher.Run(out err, out sign);
             lock (gate)
             {
                 error = err;
+                needsLogin = sign;
                 if (u != null) usage = u; else nextFetch = DateTime.Now.AddMinutes(1);
             }
             fetching = false;
@@ -529,8 +644,8 @@ class Bar : Form
             return;
         }
 
-        Usage u; string err; Rectangle st, lt, wd; int end;
-        lock (gate) { u = usage; err = error; st = start; lt = lastTask; wd = widgets; end = taskEnd; }
+        Usage u; string err; Rectangle st, lt, wd; int end; bool sign;
+        lock (gate) { u = usage; err = error; st = start; lt = lastTask; wd = widgets; end = taskEnd; sign = needsLogin; }
         var now = DateTime.Now;
         bool passed = u != null && ((u.Session.Reset ?? now) < now || (u.Week.Reset ?? now) < now) && (now - u.At).TotalMinutes > 1;
         if (now >= nextFetch || passed) Fetch();
@@ -557,18 +672,18 @@ class Bar : Form
 
         bool stale = u != null && (now - u.At).TotalMinutes > 20;
         bool light = (Registry.GetValue(Theme, "SystemUsesLightTheme", 0) as int? ?? 0) != 0;
-        string key = string.Join("|", x, y, s, compact, hide, stale, light, showUsed, hover, err != null, u == null ? "" : u.Session.Used + "/" + u.Week.Used);
+        string key = string.Join("|", x, y, s, compact, sign, hide, stale, light, showUsed, hover, err != null, u == null ? "" : u.Session.Used + "/" + u.Week.Used);
         if (key != drawn)
         {
             drawn = key;
             if (hide) Native.ShowWindow(handle, 0);
             else
             {
-                using (var b = Painter.Draw(u, u != null || err != null, stale, light, showUsed, hover, s, compact)) Native.Update(handle, b, x, y);
+                using (var b = Painter.Draw(u, u != null || err != null, stale, light, showUsed, hover, s, compact, sign)) Native.Update(handle, b, x, y);
                 Native.ShowWindow(handle, 8);
             }
         }
-        string t = Describe(u, err, stale);
+        string t = sign ? err : Describe(u, err, stale);
         if (t != tipText) { tipText = t; tip.SetToolTip(this, t); }
     }
 
@@ -655,7 +770,19 @@ static class Program
             Preview(args[1], float.Parse(args[3], CultureInfo.InvariantCulture));
             return;
         }
-        if (args.Length == 2 && args[0] == "--watch") ClaudeWindow.ExeName = args[1]; // for testing without closing Claude
+        for (int i = 0; i + 1 < args.Length; i++) // for testing without closing Claude or signing out
+        {
+            if (args[i] == "--watch") ClaudeWindow.ExeName = args[i + 1];
+            if (args[i] == "--cli") Fetcher.Override = args[i + 1];
+        }
+        // Used by install.cmd. Exit code: 0 signed in, 1 not signed in, 2 Claude Code not found.
+        if (args.Length > 0 && args[0] == "--login")
+        {
+            string cli = Fetcher.FindCli();
+            if (cli == null) Environment.Exit(2);
+            if (Fetcher.LoggedIn(cli) == false) Fetcher.Login(cli);
+            Environment.Exit(Fetcher.LoggedIn(cli) == false ? 1 : 0);
+        }
         bool mine;
         mutex = new Mutex(true, "ClaudeUsageBar", out mine);
         if (!mine) return;
@@ -727,6 +854,13 @@ static class Tests
         Check("full week", u.Week.Used, 100);
         Check("time without a date is in the future", u.Week.Reset > DateTime.Now, true);
         Check("unknown text", Usage.Parse("Please run /login"), null);
+        u = Usage.Parse("Current session: 3% used · 3h 17m of 5h · resets Dec 29, 9pm (Etc/GMT-3)\nCurrent week (all models): 24% used · day 2 of 7 · resets Jan 4, 2027, 3pm (Etc/GMT-3)");
+        Check("newer text: session", u.Session.Used, 3);
+        Check("newer text: session reset", u.Session.Reset, (DateTime?)new DateTime(y, 12, 29, 21, 0, 0));
+        Check("newer text: week reset", u.Week.Reset, (DateTime?)new DateTime(2027, 1, 4, 15, 0, 0));
+        Check("signed out", Fetcher.ParseLoggedIn("{ \"loggedIn\": false }"), (bool?)false);
+        Check("signed in", Fetcher.ParseLoggedIn("{\"loggedIn\":true}"), (bool?)true);
+        Check("no status", Fetcher.ParseLoggedIn("error"), null);
 
         var bar = new Native.RECT { L = 0, T = 1020, R = 1920, B = 1080 };
         Rectangle none = Rectangle.Empty, start = new Rectangle(0, 1020, 69, 60), last = new Rectangle(454, 1020, 55, 60);

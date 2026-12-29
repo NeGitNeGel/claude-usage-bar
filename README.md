@@ -16,12 +16,12 @@ Unofficial. Not affiliated with or endorsed by Anthropic.
 
 - Windows 11, or Windows 10 version 1809 or later
 - The Claude desktop app
-- [Claude Code](https://claude.com/claude-code), signed in with a subscription (run `claude` once in a terminal)
+- A Claude subscription. The program uses [Claude Code](https://claude.com/claude-code) if installed, otherwise the copy the desktop app downloads for its Code tab.
 
 ## Install
 
 1. Download `ClaudeUsageBar.zip` from the [Releases](https://github.com/NeGitNeGel/claude-usage-bar/releases) page and extract it.
-2. Run `install.cmd`. It installs for your user only and needs no administrator rights.
+2. Run `install.cmd`. It installs for your user only and needs no administrator rights. If Claude Code is not signed in yet, your browser opens: approve once. This is separate from the desktop app's sign-in.
 
 The files are not code-signed, so Windows may show a SmartScreen warning, and Smart App Control may block the program. Releases are built by GitHub Actions from this source. To check a download:
 
@@ -35,7 +35,7 @@ To remove it, run `uninstall.cmd`.
 
 ## Use
 
-- **Hover** for the remaining share and reset times.
+- **Sign in:** if the gauge says a sign-in is needed, click it.
 - **Click** to refresh now. It also refreshes every 5 minutes.
 - **Drag** to move it along the taskbar. Left and centered taskbars each remember their own position.
 - **Right-click** to show remaining instead of used, reset the position, or exit.
