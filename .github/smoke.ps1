@@ -43,6 +43,7 @@ $shot.Save("$PWD\taskbar.png")
 $visible = [U]::IsWindowVisible($bar)
 $g = Rect $bar; $s = Rect $startButton; $t = Rect $tray; $l = Rect $list
 Add-Type -AssemblyName UIAutomationClientsideProviders
+[Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName())
 $items = [Windows.Automation.AutomationElement]::FromHandle($list).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
 $buttons = @($items | Where-Object { $r = $_.Current.BoundingRectangle; $r.Width -gt 0 -and $r.Width -lt 200 })
 $items | ForEach-Object { Write-Host "  item $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" }
